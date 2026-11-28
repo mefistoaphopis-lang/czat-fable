@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<!-- Strona może łączyć się wyłącznie z api.anthropic.com; żadnych zewnętrznych skryptów ani czcionek. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://api.anthropic.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Czat Fable</title>
+<style>
+/* Układ: jedna kolumna czatu (760px), pasek u góry, pole wiadomości przyklejone na dole. */
+:root {
+  --bg: #f4f5f8;
+  --surface: #ffffff;
+  --fg: #1a1e26;
+  --muted: #5b6474;
+  --line: #dce0e8;
+  --accent: #2a56c6;
+  --accent-fg: #ffffff;
+  --mine: #e4eafa;
+  --code: #eceff4;
+  --danger: #a3241c;
+  --danger-bg: #fbe9e7;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #13161b;
+    --surface: #1b1f26;
+    --fg: #e7eaef;
+    --muted: #9aa3b2;
+    --line: #2b313b;
+    --accent: #8aabff;
+    --accent-fg: #0e1422;
+    --mine: #232e49;
+    --code: #232831;
+    --danger: #ffa197;
+    --danger-bg: #3a1f1d;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.55 var(--sans);
+}
+[hidden] { display: none !important; }
+.wrap {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+
+/* Pasek górny */
+.bar {
+  flex: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.bar .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-block: 10px;
+}
+.brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.brand h1 { margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; }
+.model {
+  font: 0.78rem/1 var(--mono);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cost { font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+button {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  padding: 8px 14px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+button.ghost {
+  background: transparent;
+  color: var(--fg);
+  border-color: var(--line);
+  font-weight: 500;
+  font-size: 0.88rem;
+  padding: 6px 10px;
+}
+button.danger { background: transparent; color: var(--danger); border-color: var(--line); font-weight: 500; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Rozmowa */
+.log { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.log .wrap { padding-block: 22px; }
+.empty { color: var(--muted); padding-block: 12vh 0; text-align: left; }
+.empty h2 { margin: 0 0 6px; color: var(--fg); font-size: 1.25rem; font-weight: 650; text-wrap: balance; }
+.empty p { margin: 0; max-width: 52ch; }
+
+.msg { display: flex; margin-bottom: 18px; }
+.msg.user { justify-content: flex-end; }
+.msg .body { min-width: 0; overflow-wrap: anywhere; }
+.msg.user .body {
+  max-width: 85%;
+  background: var(--mine);
+  padding: 9px 14px;
+  border-radius: 14px 14px 4px 14px;
+  white-space: pre-wrap;
+}
+.msg.assistant .body { width: 100%; }
+.msg.assistant p { margin: 0 0 0.8em; }
+.msg.assistant h3 { margin: 1.1em 0 0.4em; font-size: 1.02rem; }
+.msg.assistant ul, .msg.assistant ol { margin: 0 0 0.8em; padding-left: 1.4em; }
+.msg.assistant li { margin-bottom: 0.25em; }
+.msg.assistant :last-child { margin-bottom: 0; }
+code { font-family: var(--mono); font-size: 0.9em; background: var(--code); padding: 0.1em 0.35em; border-radius: 4px; }
+pre {
+  margin: 0 0 0.8em;
+  background: var(--code);
+  padding: 12px 14px;
+  border-radius: 8px;
+  overflow-x: auto;
+  font: 0.85rem/1.5 var(--mono);
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+.note { display: block; margin-top: 6px; color: var(--muted); font-size: 0.84rem; }
+.thinking { color: var(--muted); }
+.thinking i { font-style: normal; animation: blink 1.2s infinite both; }
+.thinking i:nth-child(2) { animation-delay: 0.2s; }
+.thinking i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .thinking i { animation: none; } }
+
+/* Panel klucza */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  margin-bottom: 22px;
+}
+.panel h2 { margin: 0 0 6px; font-size: 1.05rem; }
+.panel p { margin: 0 0 12px; color: var(--muted); font-size: 0.92rem; max-width: 60ch; }
+.panel label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 6px; }
+.panel input {
+  width: 100%;
+  font: 0.95rem var(--mono);
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.panel .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.panel .err { color: var(--danger); font-size: 0.85rem; margin: 8px 0 0; }
+
+/* Pole wiadomości */
+.foot {
+  flex: none;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.foot .wrap { padding-block: 10px 12px; }
+.notice {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-radius: 8px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  font-size: 0.92rem;
+}
+.notice small { display: block; margin-top: 2px; opacity: 0.85; overflow-wrap: anywhere; }
+.composer { display: flex; align-items: flex-end; gap: 8px; }
+.composer textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  resize: none;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  max-height: 200px;
+}
+.composer button { flex: none; min-width: 84px; padding-block: 10px; }
+.hint { margin: 6px 0 0; color: var(--muted); font-size: 0.78rem; }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="wrap">
+    <div class="brand">
+      <h1>Czat Fable</h1>
+      <span class="model" title="Model, z którego korzysta ta strona">claude-fable-5-2</span>
+    </div>
+    <div class="tools">
+      <span id="cost" class="cost" hidden></span>
+      <button id="newChat" type="button" class="ghost">Nowa rozmowa</button>
+      <button id="keyBtn" type="button" class="ghost">Klucz</button>
+    </div>
+  </div>
+</header>
+
+<main id="log" class="log">
+  <div class="wrap">
+    <section id="keyPanel" class="panel" hidden>
+      <h2 id="keyTitle">Wklej klucz API</h2>
+      <p id="keyInfo">Klucz zostaje zapisany tylko w tej przeglądarce i jest wysyłany wyłącznie do api.anthropic.com.</p>
+      <form id="keyForm" autocomplete="off">
+        <label for="keyInput">Klucz API</label>
+        <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+        <p id="keyErr" class="err" hidden></p>
+        <div class="row">
+          <button id="keySave" type="submit">Zapisz klucz</button>
+          <button id="keyCancel" type="button" class="ghost" hidden>Zamknij</button>
+          <button id="keyForget" type="button" class="danger" hidden>Usuń klucz z tej przeglądarki</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="empty" class="empty" hidden>
+      <h2>O co chcesz zapytać?</h2>
+      <p>Napisz wiadomość poniżej. Odpowiada Claude Fable 5.2. Każda wiadomość zużywa część miesięcznego limitu, a długa rozmowa kosztuje więcej, bo model czyta ją za każdym razem od początku.</p>
+    </section>
+
+    <div id="list" aria-live="polite"></div>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div id="notice" class="notice" role="alert" hidden></div>
+    <form id="composer" class="composer">
+      <textarea id="prompt" rows="1" aria-label="Wiadomość" placeholder="Napisz wiadomość…"></textarea>
+      <button id="send" type="submit">Wyślij</button>
+    </form>
+    <p class="hint">Enter wysyła, Shift+Enter dodaje nową linię.</p>
+  </div>
+</footer>
+
+<script>
+(() => {
+  'use strict';
+
+  const API_URL = 'https://api.anthropic.com/v1/messages';
+  const API_VERSION = '2026-10-21';
+  const MODEL = 'claude-fable-5-2';
+  const MAX_TOKENS = 64000;
+  const USD_PER_MTOK_IN = 8;
+  const USD_PER_MTOK_OUT = 40;
+  const KEY_STORE = 'czat-fable:key';
+  const CHAT_STORE = 'czat-fable:chat';
+
+  const $ = (id) => document.getElementById(id);
+  const log = $('log'), list = $('list'), empty = $('empty');
+  const keyPanel = $('keyPanel'), keyForm = $('keyForm'), keyInput = $('keyInput');
+  const keyTitle = $('keyTitle'), keyInfo = $('keyInfo'), keyErr = $('keyErr');
+  const keyCancel = $('keyCancel'), keyForget = $('keyForget');
+  const composer = $('composer'), promptEl = $('prompt'), sendBtn = $('send');
+  const notice = $('notice'), costEl = $('cost');
+
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* tryb prywatny */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* tryb prywatny */ } },
+  };
+
+  let apiKey = store.get(KEY_STORE) || '';
+  let turns = [];          // dokładnie to, co idzie do API: [{role, content}]
+  let spent = 0;           // przybliżony koszt rozmowy w USD
+  let controller = null;   // AbortController trwającego zapytania
+  let keyPanelOpen = false;
+  let pinned = true;
+
+  /* ---------- zapis rozmowy ---------- */
+
+  function loadChat() {
+    try {
+      const saved = JSON.parse(store.get(CHAT_STORE) || 'null');
+      const ok = saved && Array.isArray(saved.turns) && saved.turns.length % 2 === 0 &&
+        saved.turns.every((t, i) => t && typeof t.content === 'string' && t.content &&
+          t.role === (i % 2 ? 'assistant' : 'user'));
+      if (ok) { turns = saved.turns; spent = Number(saved.spent) || 0; }
+    } catch (e) { /* uszkodzony zapis: zaczynamy od zera */ }
+  }
+  function saveChat() { store.set(CHAT_STORE, JSON.stringify({ turns, spent })); }
+
+  /* ---------- wyświetlanie ---------- */
+
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const inline = (s) => esc(s)
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+
+  function renderProse(part) {
+    const out = [];
+    let para = [], items = null, kind = '';
+    const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
+    const flushList = () => {
+      if (items) { out.push('<' + kind + '>' + items.map((i) => '<li>' + inline(i) + '</li>').join('') + '</' + kind + '>'); items = null; }
+    };
+    const item = (type, text) => {
+      flushPara();
+      if (!items || kind !== type) { flushList(); items = []; kind = type; }
+      items.push(text);
+    };
+    for (const raw of part.split('\n')) {
+      const line = raw.replace(/\s+$/, '');
+      let m;
+      if (!line.trim()) { flushPara(); flushList(); }
+      else if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) item('ul', m[1]);
+      else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) item('ol', m[1]);
+      else if ((m = line.match(/^#{1,6}\s+(.*)$/))) { flushPara(); flushList(); out.push('<h3>' + inline(m[1]) + '</h3>'); }
+      else { flushList(); para.push(line); }
+    }
+    flushPara(); flushList();
+    return out.join('');
+  }
+
+  // Cała treść jest najpierw escapowana; znaczniki powstają tylko z własnych wzorców.
+  function renderMarkdown(src) {
+    return src.split('```').map((part, i) => {
+      if (i % 2 === 0) return renderProse(part);
+      const nl = part.indexOf('\n');
+      const code = nl === -1 ? part : part.slice(nl + 1);
+      return '<pre><code>' + esc(code.replace(/\n$/, '')) + '</code></pre>';
+    }).join('');
+  }
+
+  function addMessage(role, text) {
+    const row = document.createElement('div');
+    row.className = 'msg ' + role;
+    const body = document.createElement('div');
+    body.className = 'body';
+    if (role === 'user') body.textContent = text;
+    else body.innerHTML = renderMarkdown(text);
+    row.append(body);
+    list.append(row);
+    refresh();
+    return body;
+  }
+  function addNote(body, text) {
+    const n = document.createElement('span');
+    n.className = 'note';
+    n.textContent = text;
+    body.append(n);
+  }
+  function stick() { if (pinned) log.scrollTop = log.scrollHeight; }
+
+  function showNotice(title, detail) {
+    notice.textContent = title;
+    if (detail) { const s = document.createElement('small'); s.textContent = detail; notice.append(s); }
+    notice.hidden = false;
+  }
+  function clearNotice() { notice.hidden = true; notice.textContent = ''; }
+
+  function refresh() {
+    const needKey = !apiKey;
+    keyPanel.hidden = !(needKey || keyPanelOpen);
+    keyTitle.textContent = needKey ? 'Wklej klucz API' : 'Klucz API';
+    keyInfo.textContent = needKey
+      ? 'Klucz zostaje zapisany tylko w tej przeglądarce i jest wysyłany wyłącznie do api.anthropic.com.'
+      : 'Klucz jest zapisany w tej przeglądarce. Wklej nowy, żeby go podmienić.';
+    keyCancel.hidden = needKey;
+    keyForget.hidden = needKey;
+    empty.hidden = !keyPanel.hidden || list.children.length > 0;
+    promptEl.disabled = needKey;
+    promptEl.placeholder = needKey ? 'Najpierw zapisz klucz API' : 'Napisz wiadomość…';
+    sendBtn.disabled = needKey;
+    sendBtn.textContent = controller ? 'Stop' : 'Wyślij';
+    if (spent > 0) {
+      costEl.textContent = spent < 0.01 ? '< 0,01 USD w tej rozmowie' : '≈ ' + spent.toFixed(2).replace('.', ',') + ' USD w tej rozmowie';
+      costEl.hidden = false;
+    } else {
+      costEl.hidden = true;
+    }
+  }
+  function autosize() {
+    promptEl.style.height = '';
+    if (promptEl.value) promptEl.style.height = Math.min(promptEl.scrollHeight + 2, 200) + 'px';
+  }
+
+  /* ---------- API ---------- */
+
+  async function httpError(res) {
+    let type = '', message = '';
+    try {
+      const body = await res.json();
+      type = (body && body.error && body.error.type) || '';
+      message = (body && body.error && body.error.message) || '';
+    } catch (e) { /* odpowiedź bez JSON */ }
+    return { api: true, status: res.status, type, message };
+  }
+
+  function explain(f) {
+    if (!f || !f.api) return ['Nie udało się połączyć z API.', 'Sprawdź połączenie z internetem i spróbuj ponownie.'];
+    const detail = f.message || '';
+    if (f.status === 401) return ['Klucz API jest nieprawidłowy albo został wyłączony.', 'Kliknij „Klucz” u góry i wklej go ponownie.'];
+    if (f.status === 403) return ['Ten klucz nie ma dostępu do modelu Fable 5.2.', detail];
+    if (f.status === 429) return ['Limit został osiągnięty.', detail || 'To może być miesięczny limit wydatków albo zbyt wiele zapytań naraz. Spróbuj później.'];
+    if (f.status === 413) return ['Wiadomość jest za duża.', 'Skróć ją albo zacznij nową rozmowę.'];
+    if (f.status === 400) return ['Zapytanie zostało odrzucone.', detail || 'Jeśli rozmowa jest bardzo długa, zacznij nową.'];
+    if (f.status >= 500 || f.type === 'overloaded_error') return ['Serwer jest chwilowo przeciążony.', 'Spróbuj ponownie za chwilę.'];
+    return ['Wystąpił błąd (' + (f.type || f.status || 'nieznany') + ').', detail];
+  }
+
+  async function readSSE(body, onEvent) {
+    const reader = body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      for (;;) {
+        const m = buf.match(/\r?\n\r?\n/);
+        if (!m) break;
+        const raw = buf.slice(0, m.index);
+        buf = buf.slice(m.index + m[0].length);
+        const data = raw.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n');
+        if (!data) continue;
+        let ev;
+        try { ev = JSON.parse(data); } catch (e) { continue; }
+        onEvent(ev);
+      }
+    }
+  }
+
+  async function ask(text) {
+    clearNotice();
+    pinned = true;
+    turns.push({ role: 'user', content: text });
+    const userBody = addMessage('user', text);
+    const botBody = addMessage('assistant', '');
+    botBody.innerHTML = '<span class="thinking">Myśli<i>.</i><i>.</i><i>.</i></span>';
+    stick();
+
+    controller = new AbortController();
+    refresh();
+
+    let acc = '', stopReason = null, finished = false, usageIn = 0, usageOut = 0;
+    let raf = 0, failure = null, aborted = false;
+    const paint = () => { raf = 0; botBody.innerHTML = renderMarkdown(acc); stick(); };
+
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': API_VERSION,
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+        body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, stream: true, messages: turns }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw await httpError(res);
+      await readSSE(res.body, (ev) => {
+        if (ev.type === 'message_start') {
+          const u = (ev.message && ev.message.usage) || {};
+          usageIn = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+        } else if (ev.type === 'content_block_start') {
+          if (ev.content_block && ev.content_block.type === 'text' && acc) acc += '\n\n';
+        } else if (ev.type === 'content_block_delta') {
+          if (ev.delta && ev.delta.type === 'text_delta' && ev.delta.text) {
+            acc += ev.delta.text;
+            if (!raf) raf = requestAnimationFrame(paint);
+          }
+        } else if (ev.type === 'message_delta') {
+          if (ev.delta && ev.delta.stop_reason) stopReason = ev.delta.stop_reason;
+          if (ev.usage && typeof ev.usage.output_tokens === 'number') usageOut = ev.usage.output_tokens;
+        } else if (ev.type === 'message_stop') {
+          finished = true;
+        } else if (ev.type === 'error') {
+          const er = ev.error || {};
+          throw { api: true, status: 0, type: er.type || '', message: er.message || '' };
+        }
+      });
+    } catch (err) {
+      if (err && err.name === 'AbortError') aborted = true;
+      else failure = err || {};
+    }
+
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    controller = null;
+
+    spent += (usageIn * USD_PER_MTOK_IN + usageOut * USD_PER_MTOK_OUT) / 1e6;
+
+    const answer = acc.replace(/\s+$/, '');
+    const rollback = () => {
+      turns.pop();
+      userBody.parentElement.remove();
+      botBody.parentElement.remove();
+      if (!promptEl.value) { promptEl.value = text; autosize(); }
+    };
+
+    if (stopReason === 'refusal') {
+      rollback();
+      showNotice('Model odmówił odpowiedzi na tę wiadomość.', 'Zmień jej treść i spróbuj ponownie.');
+    } else if (!answer) {
+      rollback();
+      if (!aborted) {
+        const [title, detail] = failure ? explain(failure) : ['Model nie zwrócił odpowiedzi.', 'Spróbuj ponownie.'];
+        showNotice(title, detail);
+      }
+    } else {
+      turns.push({ role: 'assistant', content: answer });
+      botBody.innerHTML = renderMarkdown(answer);
+      if (aborted) addNote(botBody, 'Przerwano.');
+      else if (failure || !finished) addNote(botBody, 'Połączenie zostało przerwane, odpowiedź może być niepełna.');
+      else if (stopReason === 'max_tokens') addNote(botBody, 'Odpowiedź została ucięta, bo osiągnęła limit długości.');
+    }
+
+    saveChat();
+    refresh();
+    stick();
+    if (!promptEl.disabled) promptEl.focus();
+  }
+
+  /* ---------- zdarzenia ---------- */
+
+  composer.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (controller) { controller.abort(); return; }
+    const text = promptEl.value.trim();
+    if (!text || !apiKey) return;
+    promptEl.value = '';
+    autosize();
+    ask(text);
+  });
+  promptEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      if (!controller) composer.requestSubmit();
+    }
+  });
+  promptEl.addEventListener('input', autosize);
+  log.addEventListener('scroll', () => {
+    pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  });
+
+  $('newChat').addEventListener('click', () => {
+    if (controller) controller.abort();
+    turns = [];
+    spent = 0;
+    list.textContent = '';
+    store.del(CHAT_STORE);
+    clearNotice();
+    refresh();
+    if (!promptEl.disabled) promptEl.focus();
+  });
+
+  $('keyBtn').addEventListener('click', () => {
+    keyPanelOpen = !keyPanelOpen;
+    keyErr.hidden = true;
+    refresh();
+    if (!keyPanel.hidden) { log.scrollTop = 0; keyInput.focus(); }
+  });
+  keyCancel.addEventListener('click', () => { keyPanelOpen = false; keyInput.value = ''; keyErr.hidden = true; refresh(); });
+  keyForget.addEventListener('click', () => {
+    if (controller) controller.abort();
+    apiKey = '';
+    store.del(KEY_STORE);
+    keyPanelOpen = false;
+    keyInput.value = '';
+    refresh();
+  });
+  keyForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const value = keyInput.value.trim();
+    if (!value || /\s/.test(value)) {
+      keyErr.textContent = 'Wklej klucz w całości, bez spacji.';
+      keyErr.hidden = false;
+      return;
+    }
+    apiKey = value;
+    store.set(KEY_STORE, value);
+    keyInput.value = '';
+    keyErr.hidden = true;
+    keyPanelOpen = false;
+    clearNotice();
+    refresh();
+    promptEl.focus();
+  });
+
+  /* ---------- start ---------- */
+
+  loadChat();
+  for (const t of turns) addMessage(t.role, t.content);
+  refresh();
+  stick();
+  window.addEventListener('resize', autosize);
+})();
+</script>
+</body>
+</html>
